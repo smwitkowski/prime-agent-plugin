@@ -177,3 +177,23 @@ Proposal: on an empty reply, have bin/prime-oneshot re-scan the log for the last
   - `stop`: a merged PR whose head is the worktree's HEAD counts as merged (needs `gh`).
   - Protocol: the no-messaging rule covers other top-level workers only; a worker's own subagents are part of its work. Don't end a turn while a needed job runs; if you must, list it in `activeJobs` first.
 - Outside the plugin: supervisor (Claude) spend was 96% of the total, mostly coordinators re-reading 300–900k contexts on every wake. Capping auto-compaction (`"autoCompactWindow": 250000` in `~/.claude/settings.json`) is the supervisor-side fix.
+
+## 2026-12-02: 4-week review of 233 worker sessions and 2,038 subagents (0.9.0)
+- **Saw:** across 2026-11-04 to 2026-12-02 ($534.80 API-eq total: $246.12 parent + $288.68 subagents = 54%; 98.1% prompt cache hit; 0 cross-worker sibling messages):
+  1. `prime-worker status --brief` crashed with exit 2 after 1 worker when 10 stray `.log`/`.diff`/`.md` files landed in `~/.local/state/prime-workers/`, hiding 9 live workers.
+  2. In 37 of 47 (79%) wait-visible empty `stopReason=stop` replies, the worker had already emitted a complete `## Result` within 10 lines prior, then a trailing `rlm_child_terminal_notice` / `async_bash_completion` / `child_usage_attributed` woke it for an empty ack, causing false `WAIT: FAILED empty reply` or bogus nudges.
+  3. 14 of 96 `gate.json` files (14.6%) were left stuck in `state: "running"` (9 actually exited 0 after `WAIT: QUEUED`); `connect-pr3` crashed mid-gate (`getcwd: cannot access parent directories`) when `stop` removed its worktree under a live detached gate.
+  4. `watch` ran 1,495 times (only 110 with `--quiet`), triggering 410 noisy `phase change` wakes; the Nov 24 `watch --gate` and `stats`/`h2h` branches sat unmerged while `0.6.8` stayed cached.
+  5. Subagents accounted for 54% of spend: workers spawned unauthorized `openrouter/anthropic/claude-opus-4.6` subagents ($12.76 and $5.01 each) and unsupported `gpt-5.4` (8 errors); 42 subagents exited `[child-exited: no-reply]`. Median worker cost on Terra was $1.18 (p90 $4.92), so `PA_SPEND_ALERT=150` missed the $58.14 `names` runaway. One session failed with `PA_MODEL=google/gemini-4-argon` under default `PA_PROVIDER=openai-codex`.
+  6. 65 of 66 `python_repl` errors (98.5%) were `The Python kernel is still running the previously interrupted cell` (34 turns across ~3h in `connect-pr4`). 30 `GATE SKIPPED (dirty)` retries (8 triple-dirty failures). 5 workers wrote string subagent names into `activeJobs`; 11 wrote `await ...` in `nextStep` with `needsInput: null`.
+  7. `autoRefine` fired 132 times saving ephemeral task checkpoints while `LESSONS.md` was written in only 7.3% of workers. 52 `Provided authentication token is expired` errors hit on Nov 11.
+- **Changed (0.9.0):**
+  - Merged `harness-review-2026-11-24` (`watch --gate` + changed-file tests only) and `neon-default` (`stats`, `h2h`, single default model in `lib/common.sh`).
+  - `status` and `stats`: validate registry files (`<id>\t/<cwd>...`) and ignore stray files with a stderr note.
+  - `last_msg()`: walk back past an empty assistant ack triggered by a trailing child/async event to the prior non-empty reply in the same task.
+  - `stop`: cancel any `prime-agent schedule` jobs for the worker, finalize `gate.json` if `gate.rc` exists, and kill any live detached gate process group before removing the worktree. `gate_line()` shows pass/fail on uncollected gates.
+  - `watch`: quiet by default (`--verbose` opts into phase-change wakes; `--quiet` kept as alias); `PA_SPEND_ALERT` default lowered from `$150` to `$25`; `waiter()` matches all `watch` flags.
+  - `start`: fail fast if `PA_PROVIDER=openai-codex` and `PA_MODEL` contains a `/` provider prefix.
+  - `heartbeat`: warn on non-`{pid, cmd}` entries in `activeJobs`; note `await (approval|decision|input)` in `nextStep` when `needsInput` is null.
+  - `check_reply()` (`lib/common.sh`): print `/login` + re-send hint on expired auth tokens.
+  - `protocol()` & `SKILL.md`: forbid unauthorized subagent model overrides; require child `agent_message.send()` before exit; add kernel-lockup recovery rule, pre-reply `git status` clean-tree rule, and refine-vs-checkpoint clarification. Self-check: `test/worker-cli.sh`.

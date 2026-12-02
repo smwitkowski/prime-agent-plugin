@@ -44,7 +44,7 @@ Then run `/prime-help` in Claude Code for the reference card. Update later with 
 | Component | What it does |
 |---|---|
 | `skills/prime-oneshot` · `bin/prime-oneshot` | Bounded task → answer, follow-ups via `--resume` |
-| `skills/prime-worker` · `bin/prime-worker` | Daemon-hosted workers: start [--worktree] [--budget] / send [--file] / wait [gate] / status [--brief] / heartbeat / watch [--quiet] / inbox [--now] / learn / stop. Briefs follow skills/prime-worker/BRIEF-TEMPLATE.md. Long runs report through files (heartbeat workflow) |
+| `skills/prime-worker` · `bin/prime-worker` | Daemon-hosted workers: start [--worktree] [--budget] / send [--file] / wait [gate] / status [--brief] / heartbeat / watch [--verbose] [--gate] / inbox [--now] / learn / stop / stats / h2h. Briefs follow skills/prime-worker/BRIEF-TEMPLATE.md. Long runs report through files (heartbeat workflow) |
 | `agents/prime-runner.md` | One-shot in an isolated git worktree, returns a verified summary |
 | `skills/prime-help` | Reference card (`/prime-help`) |
 | `lib/common.sh` | Shared output contract and silent-failure check |
@@ -67,7 +67,7 @@ All settings are environment variables; defaults are current choices, not requir
 | `PA_GATE_RETRIES` | `3` | Gate failures sent back before `wait` gives up |
 | `PA_GATE_REPORT_AFTER` | `300` | Seconds before `wait` reports a still-running gate as QUEUED (0 = never) |
 | `PA_NUDGES` | `2` | "Continue" nudges for a reply without `## Result` |
-| `PA_SPEND_ALERT` | `150` | USD spent since `watch` started that wakes you |
+| `PA_SPEND_ALERT` | `25` | USD spent since `watch` started that wakes you |
 | `PA_COMPACT_ALERT` | `10` | Compactions since `watch` started that wake you |
 | `PA_STALE_MIN` | `15` | Minutes without a heartbeat before a busy worker reads STALE |
 | `PA_KEEP_WORKTREE` | unset | `1` keeps a `--worktree` worktree on `stop` |

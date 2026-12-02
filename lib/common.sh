@@ -22,7 +22,11 @@ with_contract() { if [ "${PA_RAW:-}" = 1 ]; then printf '%s' "$1"; else printf '
 # check_reply <stopReason> <errorMessage> <text>: print FAILED/WARN lines; return 1 on failure.
 check_reply() {
   local stop=$1 err=$2 text=$3
-  [ -n "$err" ] && { echo "FAILED: prime-agent error: $err"; return 1; }
+  if [ -n "$err" ]; then
+    echo "FAILED: prime-agent error: $err"
+    [[ "$err" == *"authentication token is expired"* ]] && echo "hint: run /login in prime-agent, then re-send (the worker session survives)"
+    return 1
+  fi
   [ -n "${text//[[:space:]]/}" ] || { echo "FAILED: empty reply (stopReason=$stop)"; return 1; }
   [ "$stop" = stop ] || echo "WARN: stopReason=$stop; the text below may be from before its last tool call"
   if [ "${PA_RAW:-}" != 1 ] && ! grep -q '^## Result' <<<"$text"; then

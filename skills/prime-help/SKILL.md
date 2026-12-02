@@ -43,15 +43,17 @@ prime-oneshot <cwd> "<task>"                    # new run → prints session id 
 prime-oneshot <cwd> "<follow-up>" <session-id>  # continue it (same cwd)
 
 # worker
-prime-worker start  <name> <cwd> "<task>"   # create + first task, returns immediately
-prime-worker send   <name> "<msg>"          # idle: next task · busy: steer current task
+prime-worker start  [--worktree[=<base>]] [--budget=<usd>] <name> <cwd> "<task>"  # create + first task, returns immediately
+prime-worker send   <name> "<msg>" | <name> --file <path>  # idle: next task · busy: steer current task
 prime-worker wait   <name> [timeout_s] [gate_cmd]  # block until idle and its listed jobs end (resumes it when they do); questions return at once; gate loops until it passes (QUEUED after 5 min)
-prime-worker status [name]                  # busy / idle / stopped + last reply
+prime-worker status [--brief] [name]        # busy / idle / stopped + last reply (--brief: one line each + totals)
 prime-worker heartbeat <name> [n]           # read its status files: heartbeat.json + last n activity lines
-prime-worker inbox  <name> "<msg>"          # leave guidance it reads between steps (no steering)
-prime-worker watch  [--quiet] <name>        # background: returns when it needs you (idle/failed/input/phase/stale); --quiet skips phase
+prime-worker inbox  [--now] <name> "<msg>"  # leave guidance it reads between steps (--now also delivers)
+prime-worker watch  [--verbose] [--gate <cmd>] <name>  # background: quiet by default (idle/failed/input/stale/gate/spend); --verbose adds phase changes; --gate runs wait when idle
 prime-worker learn  <name> "<lesson>" [global]  # worker persists a lesson (prime-agent refine)
-prime-worker stop   <name>                  # stop and forget
+prime-worker stop   <name>                  # stop, cancel schedules, stop running gate, remove clean pushed/merged worktree
+prime-worker stats  [name...]               # per-task tokens, cost, wall time, turns, compactions, gate result
+prime-worker h2h    <repo> "<brief>"|<file> "<gate_cmd>"  # compare two models head to head in separate worktrees
 ```
 
 ## Rules of thumb
@@ -60,7 +62,7 @@ prime-worker stop   <name>                  # stop and forget
 - **One task at a time.** `send` to a busy worker *steers* it (lands at its next tool boundary). There's no queue-after-finish.
 - **Worktree for anything that edits files.** prime-agent runs model-written code as you; it is not a sandbox. Never two workers on one checkout.
 - **Long runs: pull, don't ping.** `start` gives the worker a reporting protocol. Check it every ~10 min with `heartbeat`, give guidance with `inbox`, and `send` only to change course (the queue caps at 20 pending).
-- **2–3 workers max.** Each adds cost and review load. Stop them when done.
+- **Ask before the 6th live worker.** Show `prime-worker status --brief` first. Stop workers when done.
 - **Write self-contained tasks.** prime-agent can't see the Claude Code conversation. It does read the repo's AGENTS.md / CLAUDE.md.
 - **Verify before trusting.** Its answer is a report, not proof.
 

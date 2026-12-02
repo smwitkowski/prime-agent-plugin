@@ -12,6 +12,9 @@ case $1 in
   -p) echo "$*" >> "$HOME/launch"; echo '{"id":"sid"}';;
   list) echo "{\"sessions\":[{\"sessionId\":\"sid\",\"activity\":\"$(cat "$HOME/activity" 2>/dev/null || echo idle)\",\"lifecycle\":\"active\"}]}";;
   send) printf '%s' "$4" > "$HOME/sent"; echo '{"deliveryStatus":"delivered"}';;
+  schedule)
+    if [ "$2" = list ]; then echo '{"jobs":[{"id":"j1","sessionId":"sid"},{"id":"j2","sessionId":"other"}]}';
+    elif [ "$2" = cancel ]; then echo "$3" >> "$HOME/cancelled"; fi ;;
 esac
 STUB
 chmod +x "$T/bin/prime-agent"
@@ -169,4 +172,60 @@ grep -q -- '--provider pa --model one' "$HOME/launch" && grep -q -- '--provider 
 [ "$(grep -c 'WAIT: OK' <<<"$out")" = 2 ] && [ "$(grep -c '^h2h-.*passed' <<<"$out")" = 2 ] && grep -q 'diff: no committed changes' <<<"$out" || fail "h2h report"
 [ "$(git -C "$R" worktree list | grep -c 'prime-h2h-')" = 2 ] || fail "h2h worktrees"
 out=$(PA_H2H="a/x a/x" "$W" h2h "$R" "brief" true 2>&1) && fail "h2h accepted the same model twice"
+# 2026-12-02 (v0.9.0) guards
+# stray non-worker file in registry is skipped without crashing status --brief
+printf 'diff --git a/x b/x\n' > "$PRIME_WORKERS_DIR/review-227.diff"
+out=$("$W" status --brief 2>&1) || fail "status --brief crashed on stray file"
+grep -q 'ignoring non-worker file.*review-227.diff' <<<"$out" && grep -q '^w ' <<<"$out" || fail "status stray handling"
+rm "$PRIME_WORKERS_DIR/review-227.diff"
+# empty assistant ack after a trailing child/async notice recovers the prior ## Result in the same task
+printf '%s\n' \
+  '{"type":"custom_message","customType":"agent_message","content":"[agent-message from daemon-client x] do it"}' \
+  "{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"model\":\"m\",\"stopReason\":\"stop\",\"content\":[{\"type\":\"text\",\"text\":\"$reply\"}]}}" \
+  '{"type":"custom_message","customType":"rlm_child_terminal_notice","content":"[child-exited: completed]"}' \
+  '{"type":"message","message":{"role":"assistant","model":"m","stopReason":"stop","content":[]}}' \
+  > "$SF"
+out=$(PA_NUDGES=0 "$W" wait w 60) || fail "trailing empty reply failed wait"
+[ "$(tail -1 <<<"$out")" = "WAIT: OK" ] && grep -q '^shipped it$' <<<"$out" || fail "did not recover prior Result"
+# provider/model prefix guard on start
+out=$(PA_MODEL=google/gemini-4-neon "$W" start bad "$T" "task" 2>&1) && fail "accepted prefixed PA_MODEL under openai-codex"
+grep -q 'includes a provider prefix' <<<"$out" || fail "wrong prefix error"
+# watch is quiet by default; --verbose opts into phase-change wakes
+echo busy > "$HOME/activity"
+echo '{"phase":"a"}' > "$S/heartbeat.json"
+( sleep 2; echo '{"phase":"b"}' > "$S/heartbeat.json"; sleep 2; echo '{"phase":"b","needsInput":"go?"}' > "$S/heartbeat.json" ) &
+t0=$(date +%s); out=$("$W" watch w 1 20); wait
+grep -q '^WATCH: needs input' <<<"$out" && [ $(( $(date +%s) - t0 )) -ge 4 ] || fail "default watch woke on phase change"
+echo '{"phase":"a"}' > "$S/heartbeat.json"
+( sleep 2; echo '{"phase":"b"}' > "$S/heartbeat.json" ) &
+out=$("$W" watch --verbose w 1 20); wait
+grep -q '^WATCH: phase change' <<<"$out" || fail "watch --verbose missed phase change"
+rm "$HOME/activity"
+# heartbeat warns on non-{pid,cmd} activeJobs and notes awaiting approval with null needsInput
+echo '{"phase":"done","activeJobs":["sub-1"],"needsInput":null,"nextStep":"Await owner approval"}' > "$S/heartbeat.json"
+out=$("$W" heartbeat w)
+grep -q 'WARN: activeJobs has non-{pid,cmd}' <<<"$out" && grep -q 'NOTE: nextStep mentions awaiting approval/decision' <<<"$out" || fail "heartbeat schema checks"
+rm "$S/heartbeat.json"
+# auth expiry hint
+printf '%s\n' '{"type":"message","message":{"role":"assistant","model":"m","stopReason":"error","errorMessage":"Provided authentication token is expired. Please try signing in again.","content":[]}}' >> "$SF"
+out=$(PA_NUDGES=0 "$W" wait w 60) && fail "auth error exited 0"
+grep -q 'hint: run /login in prime-agent' <<<"$out" || fail "missing auth expiry hint"
+# stop cancels schedules and kills a live detached gate before removing the worktree
+git -C "$R" worktree add -q -b prime/wg "$R.prime-wg"
+SG=$T/sg; mkdir -p "$SG"; printf 'sid\t%s\t%s\t1\n' "$R.prime-wg" "$SG" > "$PRIME_WORKERS_DIR/wg"
+perl -MPOSIX=setsid -e 'setsid; exec @ARGV' sleep 60 < /dev/null >/dev/null 2>&1 & gpid=$!
+printf '{"state":"running","cmd":"sleep 60","sha":"abc","pid":%d}\n' "$gpid" > "$SG/gate.json"
+rm -f "$HOME/cancelled"
+out=$("$W" stop wg)
+grep -q "stopped running gate (pid $gpid)" <<<"$out" && grep -q 'removed worktree' <<<"$out" || fail "stop gate cleanup"
+! kill -0 "$gpid" 2>/dev/null || fail "detached gate still alive after stop"
+[ "$(jq -r .state "$SG/gate.json")" = stopped ] || fail "gate.json not marked stopped"
+[ "$(cat "$HOME/cancelled")" = j1 ] || fail "schedule not cancelled on stop"
+# protocol carries v0.9.0 subagent, kernel-lockup and clean-tree rules
+"$W" start w9 "$T" "task" >/dev/null 2>&1
+grep -q 'never pass model= or provider= to rlm.spawn()' "$HOME/sent" \
+  && grep -q 'call agent_message.send' "$HOME/sent" \
+  && grep -q 'previously interrupted cell' "$HOME/sent" \
+  && grep -q 'run git status --porcelain' "$HOME/sent" \
+  || fail "protocol missing v0.9.0 rules"
 echo "worker-cli self-check: PASS"
